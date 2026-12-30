@@ -30,5 +30,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.core:core-ktx:1.15.0")
+    // Native LAME MP3 encoder (Android AAR, published on Maven Central).
+    implementation("net.qiujuer.lame:lame:1.0.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

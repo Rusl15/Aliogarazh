@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.ContentValues
 import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -13,16 +15,26 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import net.qiujuer.lame.Lame
+import net.qiujuer.lame.LameOutputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * Records microphone PCM and encodes it to real MPEG Layer III audio using LAME.
+ * Files are written directly to the shared Music/Aliogarazh folder.
+ */
 class MicrophoneRecordingService : Service() {
-    private var recorder: MediaRecorder? = null
+    private var audioRecord: AudioRecord? = null
+    private var recordingThread: Thread? = null
     private var outputUri: Uri? = null
     private var legacyOutputFile: File? = null
-    private var outputDescriptor: ParcelFileDescriptor? = null
+    private val isRecording = AtomicBoolean(false)
+    @Volatile private var stopRequested = false
 
     override fun onCreate() {
         super.onCreate()
@@ -35,7 +47,7 @@ class MicrophoneRecordingService : Service() {
             NotificationCompat.Builder(this, "rec")
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle("Aliogarazh")
-                .setContentText("Vyksta įrašymas į Music/Aliogarazh")
+                .setContentText("MP3 įrašymas į Music/Aliogarazh")
                 .setOngoing(true)
                 .build()
         )
@@ -44,12 +56,12 @@ class MicrophoneRecordingService : Service() {
 
     private fun createPublicOutput(): Boolean {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val displayName = "Aliogarazh_$stamp.m4a"
+        val displayName = "Aliogarazh_$stamp.mp3"
         return try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
                     put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Aliogarazh")
                     put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
@@ -70,28 +82,72 @@ class MicrophoneRecordingService : Service() {
 
     private fun startRecording() {
         try {
-            if (!createPublicOutput()) {
-                stopSelf()
-                return
+            if (!createPublicOutput()) throw IllegalStateException("Nepavyko sukurti MP3 failo")
+
+            val sampleRate = 44100
+            val minBufferBytes = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBufferBytes <= 0) throw IllegalStateException("Telefonas nepalaiko 44,1 kHz PCM įrašymo")
+
+            val bufferBytes = maxOf(minBufferBytes * 2, 8192)
+            val recorder = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferBytes
+            )
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                recorder.release()
+                throw IllegalStateException("Nepavyko paleisti mikrofono")
             }
-            val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioEncodingBitRate(128000)
-            r.setAudioSamplingRate(44100)
-            if (Build.VERSION.SDK_INT >= 29) {
-                val uri = outputUri ?: throw IllegalStateException("Nepavyko sukurti įrašo failo")
-                outputDescriptor = contentResolver.openFileDescriptor(uri, "w")
-                    ?: throw IllegalStateException("Nepavyko atidaryti įrašo failo")
-                r.setOutputFile(outputDescriptor!!.fileDescriptor)
+
+            val output = if (Build.VERSION.SDK_INT >= 29) {
+                val uri = outputUri ?: throw IllegalStateException("Nėra MP3 failo URI")
+                val descriptor = contentResolver.openFileDescriptor(uri, "w")
+                    ?: throw IllegalStateException("Nepavyko atidaryti MP3 failo")
+                ParcelFileDescriptor.AutoCloseOutputStream(descriptor)
             } else {
-                r.setOutputFile(legacyOutputFile?.absolutePath ?: throw IllegalStateException("Nėra įrašo kelio"))
+                java.io.FileOutputStream(legacyOutputFile ?: throw IllegalStateException("Nėra MP3 kelio"))
             }
-            r.prepare()
-            r.start()
-            recorder = r
+
+            val lame = Lame(sampleRate, 1, sampleRate, 128, Lame.LameModel.MONO, Lame.LameQuality.GOOD)
+            val encoder = LameOutputStream(lame, BufferedOutputStream(output), bufferBytes / 2)
+
+            audioRecord = recorder
+            stopRequested = false
+            isRecording.set(true)
+            recorder.startRecording()
+
+            recordingThread = Thread({
+                val pcmBuffer = ShortArray(bufferBytes / 2)
+                var successful = false
+                try {
+                    while (!stopRequested) {
+                        val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
+                        if (read > 0) encoder.write(pcmBuffer, read)
+                        else if (read < 0) throw IllegalStateException("Mikrofono skaitymo klaida: $read")
+                    }
+                    successful = true
+                } catch (_: Exception) {
+                    successful = false
+                } finally {
+                    try { recorder.stop() } catch (_: Exception) { }
+                    recorder.release()
+                    audioRecord = null
+                    try { encoder.close() } catch (_: Exception) { successful = false }
+                    isRecording.set(false)
+                    finalizePublicOutput(deleteIncomplete = !successful)
+                    stopSelf()
+                }
+            }, "Aliogarazh-MP3-encoder").also { it.start() }
         } catch (_: Exception) {
+            isRecording.set(false)
+            audioRecord?.release()
+            audioRecord = null
             finalizePublicOutput(deleteIncomplete = true)
             stopSelf()
         }
@@ -111,8 +167,6 @@ class MicrophoneRecordingService : Service() {
         if (deleteIncomplete) {
             try { legacyOutputFile?.delete() } catch (_: Exception) { }
         }
-        try { outputDescriptor?.close() } catch (_: Exception) { }
-        outputDescriptor = null
         outputUri = null
         legacyOutputFile = null
     }
@@ -120,15 +174,11 @@ class MicrophoneRecordingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     override fun onDestroy() {
-        val stopped = try {
-            recorder?.stop()
-            true
-        } catch (_: Exception) {
-            false
+        stopRequested = true
+        try { audioRecord?.stop() } catch (_: Exception) { }
+        try { recordingThread?.join(3000) } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
-        recorder?.release()
-        recorder = null
-        finalizePublicOutput(deleteIncomplete = !stopped)
         super.onDestroy()
     }
 

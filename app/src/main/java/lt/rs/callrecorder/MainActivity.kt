@@ -3,6 +3,7 @@ package lt.rs.callrecorder
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,7 +21,10 @@ import lt.rs.callrecorder.audio.BluetoothRouteDiagnostics
 import lt.rs.callrecorder.audio.MicrophoneRecordingService
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { RecorderScreen() } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { RecorderScreen() }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -30,34 +34,50 @@ private fun RecorderScreen() {
     var recording by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Paruošta testiniam mikrofono įrašymui.") }
     var route by remember { mutableStateOf(BluetoothRouteDiagnostics.inspect(context)) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
-            recording = true
-            status = "Įrašomas mikrofonas. Pašnekovo garsas gali būti neįrašytas."
-        } else status = "Mikrofono leidimas nesuteiktas."
+
+    val requiredPermissions = remember {
+        buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }.toTypedArray()
     }
+    fun beginRecording() {
+        ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
+        recording = true
+        status = "Įrašymas pradėtas. Failas saugomas Music/Aliogarazh. Pašnekovo garsas gali būti neįrašytas."
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        if (requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
+            beginRecording()
+        } else {
+            status = "Reikalingi leidimai nebuvo suteikti."
+        }
+    }
+
     MaterialTheme {
         Scaffold(topBar = { TopAppBar(title = { Text("Aliogarazh") }) }) { pad ->
-            LazyColumn(Modifier.fillMaxSize().padding(pad).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(
+                Modifier.fillMaxSize().padding(pad).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 item {
                     Text("RS Call Recorder", style = MaterialTheme.typography.headlineSmall)
                     Text(if (recording) "Įrašymas aktyvus" else "Neįrašoma")
                     Text(status)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !recording, onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
-                                recording = true
-                                status = "Įrašomas mikrofonas. Pašnekovo garsas gali būti neįrašytas."
-                            } else permission.launch(Manifest.permission.RECORD_AUDIO)
+                            val missing = requiredPermissions.filter {
+                                ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                            }
+                            if (missing.isEmpty()) beginRecording() else permissionLauncher.launch(missing.toTypedArray())
                         }) { Text("Pradėti įrašą") }
                         OutlinedButton(enabled = recording, onClick = {
                             context.stopService(Intent(context, MicrophoneRecordingService::class.java))
                             recording = false
-                            status = "Įrašymas sustabdytas."
+                            status = "Įrašymas sustabdytas. Failas paliktas Music/Aliogarazh aplanke."
                         }) { Text("Stabdyti") }
                     }
+                    Text("Įrašai saugomi bendrame Music/Aliogarazh aplanke ir lieka telefone pašalinus programėlę.")
                 }
                 item {
                     Text("Bluetooth diagnostika", style = MaterialTheme.typography.titleLarge)
@@ -66,17 +86,23 @@ private fun RecorderScreen() {
                     Text("Bluetooth naudojamas pokalbio maršrutui: ${if (route.bluetoothActive) "Taip" else "Nežinoma / ne"}")
                     Text("Bluetooth mikrofono įvestis aptikta: ${if (route.bluetoothMicrophoneAvailable) "Taip" else "Ne"}")
                     Text(route.details)
-                    OutlinedButton(onClick = { route = BluetoothRouteDiagnostics.inspect(context) }) { Text("Atnaujinti diagnostiką") }
+                    OutlinedButton(onClick = { route = BluetoothRouteDiagnostics.inspect(context) }) {
+                        Text("Atnaujinti diagnostiką")
+                    }
                     Text("Ši diagnostika nustato garso įrenginį, bet nepatvirtina, kad Android leidžia įrašyti pašnekovo balsą.")
                 }
                 item {
                     Text("Suderinamumo pastabos", style = MaterialTheme.typography.titleLarge)
                     Text("SIM skambučiai: Android / gamintojo ribojimai.")
                     Text("Telegram ir Messenger: VoIP garso įrašymas negarantuojamas.")
-                    Text("Tikrinama ir Bluetooth mikrofono įvestis, todėl diagnostika skirta automobiliui, ausinėms bei kitiems suderinamiems įrenginiams.")
+                    Text("Tikrinama Bluetooth mikrofono įvestis, todėl diagnostika skirta automobiliui, ausinėms bei kitiems suderinamiems įrenginiams.")
                 }
-                item { Text("Įrašų formatas: dabartinis prototipas naudoja AAC/M4A. MP3 encoderio integracija dar neįdiegta.", style = MaterialTheme.typography.bodySmall) }
-                item { Text("Įrašykite tik teisėtais pagrindais ir informuokite pokalbio dalyvius, kai to reikalauja teisės aktai.", style = MaterialTheme.typography.bodySmall) }
+                item {
+                    Text("Dabartinis bandomasis įrašymo variklis kuria AAC/M4A. Tikras MP3 kodavimas dar integruojamas.")
+                }
+                item {
+                    Text("Įrašykite tik teisėtais pagrindais ir informuokite pokalbio dalyvius, kai to reikalauja teisės aktai.")
+                }
             }
         }
     }

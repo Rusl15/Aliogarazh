@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import lt.rs.callrecorder.audio.BluetoothRouteDiagnostics
 import lt.rs.callrecorder.audio.MicrophoneRecordingService
 
@@ -42,15 +43,30 @@ private fun RecorderScreen() {
         }.toTypedArray()
     }
     fun beginRecording() {
-        ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
-        recording = true
-        status = "MP3 įrašymas pradėtas. Failas saugomas Music/Aliogarazh. Pašnekovo garsas gali būti neįrašytas."
+        try {
+            context.getSharedPreferences("AliogarazhRecorder", android.content.Context.MODE_PRIVATE).edit()
+                .putBoolean("recording", false).putString("status", "Prašoma paleisti įrašymą…").apply()
+            ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
+            status = "Prašoma paleisti įrašymą…"
+        } catch (e: Exception) {
+            recording = false
+            status = "Nepavyko paleisti įrašymo: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         if (requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
             beginRecording()
         } else {
             status = "Reikalingi leidimai nebuvo suteikti."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("AliogarazhRecorder", android.content.Context.MODE_PRIVATE)
+        while (true) {
+            recording = prefs.getBoolean("recording", false)
+            prefs.getString("status", null)?.let { status = it }
+            delay(400)
         }
     }
 
@@ -73,8 +89,7 @@ private fun RecorderScreen() {
                         }) { Text("Pradėti įrašą") }
                         OutlinedButton(enabled = recording, onClick = {
                             context.stopService(Intent(context, MicrophoneRecordingService::class.java))
-                            recording = false
-                            status = "Įrašymas sustabdytas. Failas paliktas Music/Aliogarazh aplanke."
+                            status = "Stabdomas įrašymas ir užbaigiamas MP3 failas…"
                         }) { Text("Stabdyti") }
                     }
                     Text("Įrašai saugomi bendrame Music/Aliogarazh aplanke ir lieka telefone pašalinus programėlę.")

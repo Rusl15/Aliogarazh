@@ -36,8 +36,14 @@ class MicrophoneRecordingService : Service() {
     private val isRecording = AtomicBoolean(false)
     @Volatile private var stopRequested = false
 
+    private fun report(active: Boolean, message: String) {
+        getSharedPreferences("AliogarazhRecorder", MODE_PRIVATE).edit()
+            .putBoolean("recording", active).putString("status", message).apply()
+    }
+
     override fun onCreate() {
         super.onCreate()
+        report(false, "Paleidžiamas MP3 įrašymas…")
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java)
                 .createNotificationChannel(NotificationChannel("rec", "Įrašymas", NotificationManager.IMPORTANCE_LOW))
@@ -75,7 +81,8 @@ class MicrophoneRecordingService : Service() {
                 legacyOutputFile = File(directory, displayName)
                 true
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            report(false, "Nepavyko sukurti MP3 failo: ${e.message ?: e.javaClass.simpleName}")
             false
         }
     }
@@ -119,8 +126,14 @@ class MicrophoneRecordingService : Service() {
 
             audioRecord = recorder
             stopRequested = false
-            isRecording.set(true)
             recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                recorder.release()
+                audioRecord = null
+                throw IllegalStateException("Android neleido paleisti mikrofono")
+            }
+            isRecording.set(true)
+            report(true, "MP3 įrašymas aktyvus. Failas rašomas į Music/Aliogarazh.")
 
             recordingThread = Thread({
                 val pcmBuffer = ShortArray(bufferBytes / 2)
@@ -132,8 +145,9 @@ class MicrophoneRecordingService : Service() {
                         else if (read < 0 && !stopRequested) throw IllegalStateException("Mikrofono skaitymo klaida: $read")
                     }
                     successful = true
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     successful = false
+                    report(false, "Įrašymo klaida: ${e.message ?: e.javaClass.simpleName}")
                 } finally {
                     try { recorder.stop() } catch (_: Exception) { }
                     recorder.release()
@@ -141,14 +155,17 @@ class MicrophoneRecordingService : Service() {
                     try { encoder.close() } catch (_: Exception) { successful = false }
                     isRecording.set(false)
                     finalizePublicOutput(deleteIncomplete = !successful)
+                    if (successful) report(false, "Įrašas išsaugotas aplanke Music/Aliogarazh.")
+                    else report(false, "Įrašymas nepavyko; nepilnas MP3 failas pašalintas.")
                     stopSelf()
                 }
             }, "Aliogarazh-MP3-encoder").also { it.start() }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             isRecording.set(false)
             audioRecord?.release()
             audioRecord = null
             finalizePublicOutput(deleteIncomplete = true)
+            report(false, "Paleidimo klaida: ${e.message ?: e.javaClass.simpleName}")
             stopSelf()
         }
     }

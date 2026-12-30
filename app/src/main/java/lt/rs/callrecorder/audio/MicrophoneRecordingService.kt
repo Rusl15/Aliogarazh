@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import java.io.File
@@ -21,6 +22,7 @@ class MicrophoneRecordingService : Service() {
     private var recorder: MediaRecorder? = null
     private var outputUri: Uri? = null
     private var legacyOutputFile: File? = null
+    private var outputDescriptor: ParcelFileDescriptor? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -80,11 +82,9 @@ class MicrophoneRecordingService : Service() {
             r.setAudioSamplingRate(44100)
             if (Build.VERSION.SDK_INT >= 29) {
                 val uri = outputUri ?: throw IllegalStateException("Nepavyko sukurti įrašo failo")
-                val descriptor = contentResolver.openFileDescriptor(uri, "w")
+                outputDescriptor = contentResolver.openFileDescriptor(uri, "w")
                     ?: throw IllegalStateException("Nepavyko atidaryti įrašo failo")
-                r.setOutputFile(descriptor.fileDescriptor)
-                // MediaRecorder owns the duplicated file descriptor after setOutputFile.
-                descriptor.close()
+                r.setOutputFile(outputDescriptor!!.fileDescriptor)
             } else {
                 r.setOutputFile(legacyOutputFile?.absolutePath ?: throw IllegalStateException("Nėra įrašo kelio"))
             }
@@ -111,6 +111,8 @@ class MicrophoneRecordingService : Service() {
         if (deleteIncomplete) {
             try { legacyOutputFile?.delete() } catch (_: Exception) { }
         }
+        try { outputDescriptor?.close() } catch (_: Exception) { }
+        outputDescriptor = null
         outputUri = null
         legacyOutputFile = null
     }

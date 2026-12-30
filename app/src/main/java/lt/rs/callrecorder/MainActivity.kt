@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import lt.rs.callrecorder.audio.BluetoothRouteDiagnostics
 import lt.rs.callrecorder.audio.MicrophoneRecordingService
 
 class MainActivity : ComponentActivity() {
@@ -28,6 +29,7 @@ private fun RecorderScreen() {
     val context = LocalContext.current
     var recording by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Paruošta testiniam mikrofono įrašymui.") }
+    var route by remember { mutableStateOf(BluetoothRouteDiagnostics.inspect(context)) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
@@ -58,11 +60,21 @@ private fun RecorderScreen() {
                     }
                 }
                 item {
+                    Text("Bluetooth diagnostika", style = MaterialTheme.typography.titleLarge)
+                    Text("Aktyvus maršrutas: ${route.activeRoute}")
+                    Text("Bluetooth įrenginys aptiktas: ${if (route.bluetoothAvailable) "Taip" else "Ne"}")
+                    Text("Bluetooth naudojamas pokalbio maršrutui: ${if (route.bluetoothActive) "Taip" else "Nežinoma / ne"}")
+                    Text(route.details)
+                    OutlinedButton(onClick = { route = BluetoothRouteDiagnostics.inspect(context) }) { Text("Atnaujinti diagnostiką") }
+                    Text("Ši diagnostika nustato garso įrenginį, bet nepatvirtina, kad Android leidžia įrašyti pašnekovo balsą.")
+                }
+                item {
                     Text("Suderinamumo pastabos", style = MaterialTheme.typography.titleLarge)
                     Text("SIM skambučiai: Android / gamintojo ribojimai.")
                     Text("Telegram ir Messenger: VoIP garso įrašymas negarantuojamas.")
-                    Text("Bluetooth laisvų rankų įranga: abiejų pusių įrašymas turi būti tikrinamas realiame telefone ir automobilyje.")
+                    Text("Bluetooth HFP/SCO maršrutui reikės atskiro bandymo realiame automobilyje.")
                 }
+                item { Text("Įrašų formatas: dabartinis prototipas naudoja AAC/M4A. MP3 encoderio integracija dar neįdiegta.", style = MaterialTheme.typography.bodySmall) }
                 item { Text("Įrašykite tik teisėtais pagrindais ir informuokite pokalbio dalyvius, kai to reikalauja teisės aktai.", style = MaterialTheme.typography.bodySmall) }
             }
         }

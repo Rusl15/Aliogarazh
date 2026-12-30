@@ -121,8 +121,29 @@ class MicrophoneRecordingService : Service() {
                 java.io.FileOutputStream(legacyOutputFile ?: throw IllegalStateException("Nėra MP3 kelio"))
             }
 
-            val lame = Lame(sampleRate, 1, sampleRate, 128, Lame.LameModel.MONO, Lame.LameQuality.GOOD)
-            val encoder = LameOutputStream(lame, BufferedOutputStream(output), bufferBytes / 2)
+            // Try conservative LAME configurations in case a device-specific native build
+            // rejects the preferred MPEG-1 mono configuration.
+            val candidates = listOf(
+                Triple(sampleRate, 128, Lame.LameModel.AUTO),
+                Triple(sampleRate, 128, Lame.LameModel.MONO),
+                Triple(22050, 64, Lame.LameModel.AUTO),
+                Triple(16000, 48, Lame.LameModel.AUTO),
+                Triple(8000, 32, Lame.LameModel.AUTO)
+            )
+            var lame: Lame? = null
+            val initErrors = mutableListOf<String>()
+            for ((outputRate, bitrate, mode) in candidates) {
+                try {
+                    lame = Lame(sampleRate, 1, outputRate, bitrate, mode, Lame.LameQuality.OK)
+                    break
+                } catch (e: Exception) {
+                    initErrors += "${outputRate}Hz/${bitrate}kbps/mode${mode}: ${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+            val readyLame = lame ?: throw IllegalStateException(
+                "MP3 kodavimo variklis nepasileido. Bandymų rezultatai: " + initErrors.joinToString(" | ")
+            )
+            val encoder = LameOutputStream(readyLame, BufferedOutputStream(output), bufferBytes / 2)
 
             audioRecord = recorder
             stopRequested = false

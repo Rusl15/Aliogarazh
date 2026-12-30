@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
 private fun RecorderScreen() {
     val context = LocalContext.current
     var recording by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Paruošta testiniam mikrofono įrašymui.") }
+    var status by remember { mutableStateOf("Paruošta MP3 mikrofono įrašymui.") }
     var route by remember { mutableStateOf(BluetoothRouteDiagnostics.inspect(context)) }
 
     val requiredPermissions = remember {
@@ -44,7 +44,7 @@ private fun RecorderScreen() {
     fun beginRecording() {
         ContextCompat.startForegroundService(context, Intent(context, MicrophoneRecordingService::class.java))
         recording = true
-        status = "Įrašymas pradėtas. Failas saugomas Music/Aliogarazh. Pašnekovo garsas gali būti neįrašytas."
+        status = "MP3 įrašymas pradėtas. Failas saugomas Music/Aliogarazh. Pašnekovo garsas gali būti neįrašytas."
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         if (requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) {
@@ -98,7 +98,7 @@ private fun RecorderScreen() {
                     Text("Tikrinama Bluetooth mikrofono įvestis, todėl diagnostika skirta automobiliui, ausinėms bei kitiems suderinamiems įrenginiams.")
                 }
                 item {
-                    Text("Dabartinis bandomasis įrašymo variklis kuria AAC/M4A. Tikras MP3 kodavimas dar integruojamas.")
+                    Text("Įrašai koduojami į tikrą MP3 formatą (LAME, 128 kb/s, mono). Įrašomas mikrofono garsas; pašnekovo garso įrašymas priklauso nuo Android ir įrenginio apribojimų.")
                 }
                 item {
                     Text("Įrašykite tik teisėtais pagrindais ir informuokite pokalbio dalyvius, kai to reikalauja teisės aktai.")

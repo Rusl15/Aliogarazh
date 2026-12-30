@@ -64,6 +64,7 @@ private fun RecorderScreen() {
                     Text("Aktyvus maršrutas: ${route.activeRoute}")
                     Text("Bluetooth įrenginys aptiktas: ${if (route.bluetoothAvailable) "Taip" else "Ne"}")
                     Text("Bluetooth naudojamas pokalbio maršrutui: ${if (route.bluetoothActive) "Taip" else "Nežinoma / ne"}")
+                    Text("Bluetooth mikrofono įvestis aptikta: ${if (route.bluetoothMicrophoneAvailable) "Taip" else "Ne"}")
                     Text(route.details)
                     OutlinedButton(onClick = { route = BluetoothRouteDiagnostics.inspect(context) }) { Text("Atnaujinti diagnostiką") }
                     Text("Ši diagnostika nustato garso įrenginį, bet nepatvirtina, kad Android leidžia įrašyti pašnekovo balsą.")
@@ -72,7 +73,7 @@ private fun RecorderScreen() {
                     Text("Suderinamumo pastabos", style = MaterialTheme.typography.titleLarge)
                     Text("SIM skambučiai: Android / gamintojo ribojimai.")
                     Text("Telegram ir Messenger: VoIP garso įrašymas negarantuojamas.")
-                    Text("Bluetooth HFP/SCO maršrutui reikės atskiro bandymo realiame automobilyje.")
+                    Text("Tikrinama ir Bluetooth mikrofono įvestis, todėl diagnostika skirta automobiliui, ausinėms bei kitiems suderinamiems įrenginiams.")
                 }
                 item { Text("Įrašų formatas: dabartinis prototipas naudoja AAC/M4A. MP3 encoderio integracija dar neįdiegta.", style = MaterialTheme.typography.bodySmall) }
                 item { Text("Įrašykite tik teisėtais pagrindais ir informuokite pokalbio dalyvius, kai to reikalauja teisės aktai.", style = MaterialTheme.typography.bodySmall) }

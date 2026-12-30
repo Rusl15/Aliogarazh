@@ -129,7 +129,7 @@ class MicrophoneRecordingService : Service() {
                     while (!stopRequested) {
                         val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
                         if (read > 0) encoder.write(pcmBuffer, read)
-                        else if (read < 0) throw IllegalStateException("Mikrofono skaitymo klaida: $read")
+                        else if (read < 0 && !stopRequested) throw IllegalStateException("Mikrofono skaitymo klaida: $read")
                     }
                     successful = true
                 } catch (_: Exception) {
